@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Nif Journal — MiniSwift v1 Pre-Release Demo</title>
+<meta name="description" content="A real SwiftUI app compiled to WebAssembly by MiniSwift v1 and running locally in your browser." />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="MiniSwift" />
+<meta property="og:title" content="Nif Journal — Real SwiftUI in WebAssembly" />
+<meta property="og:description" content="A real SwiftUI app compiled to WebAssembly by MiniSwift v1 and running locally in your browser." />
+<meta property="og:url" content="https://miniswift.run/nif-journal/" />
+<meta property="og:image" content="https://miniswift.run/nif-journal/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Nif Journal — Real SwiftUI in WebAssembly" />
+<meta name="twitter:description" content="A real SwiftUI app compiled to WebAssembly by MiniSwift v1 and running locally in your browser." />
+<meta name="twitter:image" content="https://miniswift.run/nif-journal/og.png" />
+<style>
+html,body { margin:0; background:#fffaf2; font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif }
+body { display:grid; place-items:center; min-height:100svh }
+canvas { display:block; width:min(100%, 390px, 46.2svh) !important; height:auto !important; margin:auto }
+body.framed { background:#f1f1ef }
+.framed canvas {
+  width:min(96vw, 422px, 46svh) !important;
+  filter:drop-shadow(0 10px 14px #14252022);
+}
+.ms-badge {
+  position:fixed; right:16px; bottom:16px; z-index:20;
+  display:flex; align-items:center; gap:10px;
+  padding:8px 14px; border-radius:999px;
+  background:rgba(255,252,245,0.88);
+  backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+  border:1px solid rgba(20,61,55,0.12);
+  box-shadow:0 4px 16px rgba(20,37,32,0.08);
+  font-size:13px; font-weight:500; color:#143d37;
+}
+.ms-badge a { color:#143d37; text-decoration:none; transition:opacity .15s }
+.ms-badge a:hover { opacity:.7 }
+.ms-badge .sep { opacity:.28 }
+.ms-badge .src { font-weight:600; color:#e95727 }
+@media (max-width: 680px) {
+  .ms-badge {
+    position:fixed; left:50%; right:auto; bottom:10px; transform:translateX(-50%);
+    padding:6px 12px; font-size:12px; white-space:nowrap;
+  }
+}
+</style>
+</head>
+<body>
+<canvas id="app"></canvas>
+<div class="ms-badge">
+  <a href="https://miniswift.run/" target="_blank" rel="noopener">MiniSwift v1 demo</a>
+  <span class="sep">·</span>
+  <a class="src" href="https://github.com/toprakdeviren/nif-journal" target="_blank" rel="noopener">Source Code ↗</a>
+</div>
+<script src="./engine.min.js?v=10"></script>
+<script type="module">
+  const v = '?v=10';
+  const [{ createAppWorkerHandler }, { seamTreeToUiir, MS_UI_EVT }, appBuf, stdBuf] = await Promise.all([
+    import('./app_worker.js' + v),
+    import('./seam_tree.js' + v),
+    fetch('./app.wasm' + v, { cache: 'no-store' }).then(r => r.arrayBuffer()),
+    fetch('./stdlib.wasm' + v, { cache: 'no-store' }).then(r => r.arrayBuffer()),
+  ]);
+  const host=document.getElementById("app");
+  const mode = new URLSearchParams(location.search).get('frame');
+  const framed = mode === '1' || (mode !== '0' && !matchMedia('(pointer: coarse) and (max-width: 600px)').matches);
+  document.body.classList.toggle('framed', framed);
+  const device = {
+    ...(framed ? window.miniswift.DEVICES.iOS : { cornerRadius: 0, bezel: 0 }),
+    screenW: 390, screenH: 844, safeTop: 0, safeBottom: 0
+  };
+  let handle = null;
+  let lastSeq = 0;
+  let evSeq = 1;
+  const appHandler = createAppWorkerHandler((msg) => {
+    if (!msg || msg.type !== 'frame') return;
+    const seq = Number(msg.seq) || 0;
+    if (seq <= lastSeq) return;
+    const uiir = seamTreeToUiir(msg.tree);
+    if (!uiir) return;
+    if (msg.title) uiir.__winTitle = msg.title;
+    lastSeq = seq;
+    if (!handle) {
+      handle = window.miniswift.mount(host, uiir, { device });
+      if (handle && typeof handle.setOnSeamEvent === 'function') {
+        handle.setOnSeamEvent((ev) => {
+          if (!ev || ev.actionId == null) return;
+          appHandler.handleMessage({
+            type: 'event', sessionId: 1, eventSeq: evSeq++,
+            actionId: String(ev.actionId), kind: Number(ev.kind ?? MS_UI_EVT.TAP) | 0,
+            iVal: Number(ev.iVal ?? 0), bVal: Boolean(ev.bVal),
+            dVal: Number(ev.dVal ?? 0), sVal: typeof ev.sVal === 'string' ? ev.sVal : '',
+          });
+        });
+      }
+    } else if (typeof handle.commitFrame === 'function') {
+      handle.commitFrame(uiir, { animation: msg.animation || null });
+    } else {
+      handle = window.miniswift.mount(host, uiir, { device });
+    }
+  });
+
+  await appHandler.handleMessage({ type: 'start', sessionId: 1, appWasmBuffer: appBuf, stdlibWasmBuffer: stdBuf });
+</script></body></html>
